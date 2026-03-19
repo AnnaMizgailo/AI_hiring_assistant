@@ -1,0 +1,6 @@
+## pytest -q
+..........                                                               [100%]
+10 passed in 2.61s
+
+## py_compile
+py_compile: OK

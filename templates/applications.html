@@ -1,0 +1,325 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1>Отклики на вакансию</h1>
+<p>Кандидаты создаются через Telegram-бота. После прохождения отбора здесь появятся score, summary, фидбек или событие календаря.</p>
+
+<div class="stats-grid" id="trainingStatsGrid">
+    <div class="stat-card">
+        <div class="stat-label">Feedback записей</div>
+        <div class="stat-value" id="statFeedback">—</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Training examples</div>
+        <div class="stat-value" id="statExamples">—</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Активные examples</div>
+        <div class="stat-value" id="statActiveExamples">—</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Последнее обновление</div>
+        <div class="stat-value stat-value-small" id="statRequestedBy">—</div>
+    </div>
+</div>
+
+<div class="filter">
+    <label>Статус:</label>
+    <select id="statusFilter">
+        <option value="">Все</option>
+        <option value="NEW">NEW</option>
+        <option value="PROFILE_READY">PROFILE_READY</option>
+        <option value="SCHEDULED">SCHEDULED</option>
+        <option value="REJECTED">REJECTED</option>
+    </select>
+
+    <label>Мин. балл:</label>
+    <input type="number" id="minScore" min="0" max="100" placeholder="0">
+    <label>Макс. балл:</label>
+    <input type="number" id="maxScore" min="0" max="100" placeholder="100">
+
+    <button onclick="loadApplications()" class="btn">Обновить</button>
+</div>
+
+<table id="appsTable">
+    <thead>
+        <tr>
+            <th>Кандидат</th>
+            <th>Статус</th>
+            <th>Балл</th>
+            <th>Summary / Feedback</th>
+            <th>Календарь</th>
+            <th>Дата отклика</th>
+            <th>Действия</th>
+        </tr>
+    </thead>
+    <tbody></tbody>
+</table>
+
+<div id="profileModal" class="modal hidden">
+    <div class="modal-card">
+        <div class="modal-header">
+            <div>
+                <h2>Проверка парсинга резюме</h2>
+                <p id="profileMeta" class="muted">—</p>
+            </div>
+            <button class="icon-btn" onclick="closeProfileModal()">×</button>
+        </div>
+
+        <div id="modalAlert" class="alert hidden"></div>
+
+        <div class="modal-grid">
+            <div>
+                <label class="form-label">Профиль (JSON)</label>
+                <textarea id="profileEditor" class="code-editor" spellcheck="false"></textarea>
+            </div>
+            <div>
+                <label class="form-label">Комментарий HR</label>
+                <textarea id="profileNotes" class="notes-editor" placeholder="Например: поправил skills и опыт, теперь профиль корректный"></textarea>
+
+                <div class="checkbox-row">
+                    <input type="checkbox" id="createTrainingExample" checked>
+                    <label for="createTrainingExample">Создать training example</label>
+                </div>
+
+                <div class="side-card" id="profileDiagnostics">
+                    <div><strong>Confidence:</strong> <span id="profileConfidence">—</span></div>
+                    <div><strong>Missing fields:</strong> <span id="profileMissing">—</span></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="modal-actions">
+            <button class="btn" onclick="approveCurrentProfile()">Подтвердить</button>
+            <button class="btn btn-secondary" onclick="saveCorrectedProfile()">Исправить и сохранить</button>
+            <button class="btn btn-ghost" onclick="closeProfileModal()">Закрыть</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentProfileContext = null;
+
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+}
+
+function truncateText(value, limit = 280) {
+    const text = String(value || '').trim();
+    if (!text) return '—';
+    return text.length > limit ? text.slice(0, limit) + '…' : text;
+}
+
+function formatDateTime(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function setModalAlert(message, type = 'success') {
+    const el = document.getElementById('modalAlert');
+    if (!message) {
+        el.classList.add('hidden');
+        el.textContent = '';
+        el.className = 'alert hidden';
+        return;
+    }
+    el.textContent = message;
+    el.className = `alert alert-${type}`;
+}
+
+async function loadTrainingStats() {
+    try {
+        const response = await apiFetch('/api/parser/training/stats');
+        if (!response.ok) return;
+        const stats = await response.json();
+        document.getElementById('statFeedback').textContent = stats.feedback_count ?? '0';
+        document.getElementById('statExamples').textContent = stats.total_examples ?? '0';
+        document.getElementById('statActiveExamples').textContent = stats.active_examples ?? '0';
+        document.getElementById('statRequestedBy').textContent = stats.last_feedback_at ? formatDateTime(stats.last_feedback_at) : '—';
+    } catch (error) {
+        console.error('Failed to load training stats', error);
+    }
+}
+
+async function loadApplications() {
+    const jobId = '{{ job_id }}';
+    const status = document.getElementById('statusFilter').value;
+    const minScore = document.getElementById('minScore').value;
+    const maxScore = document.getElementById('maxScore').value;
+
+    let url = `/api/jobs/${jobId}/applications?`;
+    if (status) url += `status=${encodeURIComponent(status)}&`;
+    if (minScore) url += `min_score=${encodeURIComponent(minScore)}&`;
+    if (maxScore) url += `max_score=${encodeURIComponent(maxScore)}&`;
+
+    const response = await apiFetch(url);
+    const apps = await response.json();
+    const tbody = document.querySelector('#appsTable tbody');
+    tbody.innerHTML = '';
+
+    apps.forEach(app => {
+        const tr = document.createElement('tr');
+        const hasProfile = !!app.document_id;
+        const profileBadge = hasProfile
+            ? `<span class="badge badge-soft">${escapeHtml(app.document_parse_status || 'READY')}</span>`
+            : '<span class="badge badge-muted">без профиля</span>';
+
+        tr.innerHTML = `
+            <td>
+                <div class="candidate-name">${escapeHtml(app.candidate_name || 'Не указано')}</div>
+                <div class="candidate-meta">${profileBadge}</div>
+            </td>
+            <td><span class="status-badge status-${escapeHtml((app.status || '').toLowerCase())}">${escapeHtml(app.status || '—')}</span></td>
+            <td>${app.score !== null && app.score !== undefined ? app.score : '—'}</td>
+            <td>
+                <div><strong>Summary:</strong> ${escapeHtml(truncateText(app.screening_summary, 420))}</div>
+                <div style="margin-top: .5rem;"><strong>Feedback:</strong> ${escapeHtml(truncateText(app.feedback_text, 240))}</div>
+            </td>
+            <td>
+                <div><strong>Event ID:</strong> ${escapeHtml(app.calendar_event_id || '—')}</div>
+                <div>${app.scheduled_start_dt ? ('С ' + escapeHtml(formatDateTime(app.scheduled_start_dt))) : ''}</div>
+            </td>
+            <td>${escapeHtml(formatDateTime(app.created_at))}</td>
+            <td>
+                <div class="action-stack">
+                    <button class="btn btn-small" ${hasProfile ? '' : 'disabled'} onclick="openProfileModal('${app.application_id}', '${app.document_id || ''}')">Профиль</button>
+                    <button class="btn btn-small" ${hasProfile ? '' : 'disabled'} onclick="quickApprove('${app.document_id || ''}')">Подтвердить</button>
+                    <button class="btn btn-small btn-secondary" ${hasProfile ? '' : 'disabled'} onclick="openProfileModal('${app.application_id}', '${app.document_id || ''}', true)">Исправить</button>
+                </div>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+async function openProfileModal(applicationId, documentId, focusEditor = false) {
+    if (!documentId) return;
+    setModalAlert('');
+    const response = await apiFetch(`/api/documents/${documentId}/profile`);
+    const payload = await response.json();
+    if (!response.ok) {
+        alert(payload.detail || 'Не удалось загрузить профиль');
+        return;
+    }
+
+    currentProfileContext = {
+        applicationId,
+        documentId,
+        candidateName: payload.profile_json?.full_name || 'Кандидат',
+        profile: payload.profile_json || {}
+    };
+
+    document.getElementById('profileMeta').textContent = `${currentProfileContext.candidateName} · ${payload.file_name || 'resume'} · ${payload.parse_status || 'UNKNOWN'}`;
+    document.getElementById('profileEditor').value = JSON.stringify(payload.profile_json || {}, null, 2);
+    document.getElementById('profileNotes').value = '';
+
+    const confidence = payload.confidence_json?.extraction?.overall ?? payload.confidence_json?.overall ?? '—';
+    document.getElementById('profileConfidence').textContent = typeof confidence === 'number' ? confidence.toFixed(2) : confidence;
+
+    const missingFields = payload.missing_fields_json?.empty_fields || payload.missing_fields_json?.required_for_scoring || [];
+    document.getElementById('profileMissing').textContent = Array.isArray(missingFields) && missingFields.length ? missingFields.join(', ') : 'нет';
+
+    document.getElementById('profileModal').classList.remove('hidden');
+    document.body.classList.add('modal-open');
+    if (focusEditor) {
+        setTimeout(() => document.getElementById('profileEditor').focus(), 50);
+    }
+}
+
+function closeProfileModal() {
+    document.getElementById('profileModal').classList.add('hidden');
+    document.body.classList.remove('modal-open');
+    currentProfileContext = null;
+    setModalAlert('');
+}
+
+async function sendParserFeedback(documentId, payload) {
+    const response = await apiFetch(`/api/documents/${documentId}/parser-feedback`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    if (!response.ok) {
+        throw new Error(result.detail || 'Не удалось сохранить feedback');
+    }
+    return result;
+}
+
+async function quickApprove(documentId) {
+    if (!documentId) return;
+    try {
+        await sendParserFeedback(documentId, {
+            approved: true,
+            notes: 'Approved from applications list',
+            create_training_example: true
+        });
+        await Promise.all([loadApplications(), loadTrainingStats()]);
+        alert('Профиль подтверждён и добавлен в feedback loop.');
+    } catch (error) {
+        alert(error.message || 'Не удалось подтвердить профиль');
+    }
+}
+
+async function approveCurrentProfile() {
+    if (!currentProfileContext?.documentId) return;
+    try {
+        await sendParserFeedback(currentProfileContext.documentId, {
+            approved: true,
+            notes: document.getElementById('profileNotes').value || 'Approved by recruiter',
+            create_training_example: document.getElementById('createTrainingExample').checked
+        });
+        setModalAlert('Профиль подтверждён. Feedback сохранён.', 'success');
+        await Promise.all([loadApplications(), loadTrainingStats()]);
+    } catch (error) {
+        setModalAlert(error.message || 'Не удалось подтвердить профиль', 'error');
+    }
+}
+
+async function saveCorrectedProfile() {
+    if (!currentProfileContext?.documentId) return;
+    let correctedProfile;
+    try {
+        correctedProfile = JSON.parse(document.getElementById('profileEditor').value);
+    } catch (error) {
+        setModalAlert('JSON профиля невалидный. Исправьте формат и попробуйте снова.', 'error');
+        return;
+    }
+
+    try {
+        await sendParserFeedback(currentProfileContext.documentId, {
+            approved: true,
+            corrected_profile: correctedProfile,
+            notes: document.getElementById('profileNotes').value || 'Corrected by recruiter',
+            create_training_example: document.getElementById('createTrainingExample').checked
+        });
+        setModalAlert('Исправленный профиль сохранён и включён в обучение.', 'success');
+        await Promise.all([loadApplications(), loadTrainingStats()]);
+    } catch (error) {
+        setModalAlert(error.message || 'Не удалось сохранить исправления', 'error');
+    }
+}
+
+window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+        closeProfileModal();
+    }
+});
+
+document.getElementById('profileModal')?.addEventListener('click', (event) => {
+    if (event.target.id === 'profileModal') {
+        closeProfileModal();
+    }
+});
+
+loadTrainingStats();
+loadApplications();
+</script>
+{% endblock %}
