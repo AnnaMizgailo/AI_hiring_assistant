@@ -12,9 +12,10 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import CallbackQuery, Document, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, Document, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from dotenv import load_dotenv
+
 
 load_dotenv()
 
@@ -366,7 +367,7 @@ def format_rejection_message(decision_res: Dict[str, Any], job_title: str = "в�
     parts = []
     if score is not None and threshold is not None:
         parts.append(f"Ваш результат: {score} из {threshold}.")
-    parts.append(summary)
+    # parts.append(summary)
     parts.append(feedback)
     return "\n\n".join(part for part in parts if part)
 
@@ -383,7 +384,7 @@ async def run_bot() -> None:
         if not jobs:
             text = (
                 "Сейчас нет доступных вакансий.\n\n"
-                "Сначала рекрутер должен создать вакансию на сайте http://127.0.0.1:8000, "
+                "Сначала рекрутер должен создать вакансию, "
                 "после этого она появится здесь автоматически."
             )
             if isinstance(target, CallbackQuery):
@@ -595,44 +596,96 @@ async def run_bot() -> None:
             await status_message.edit_text(f"❌ Не удалось обработать резюме: {exc}")
             await state.clear()
 
-    @dp.message(CandidateFlow.waiting_resume)
-    async def handle_resume_wrong_type(message: Message) -> None:
-        await message.answer(
-            "Пожалуйста, отправьте резюме именно файлом.",
-            reply_markup=cancel_keyboard(),
-        )
+    # @dp.message(CandidateFlow.waiting_resume)
+    # async def handle_resume_wrong_type(message: Message) -> None:
+    #     await message.answer(
+    #         "Пожалуйста, отправьте резюме именно файлом.",
+    #         reply_markup=cancel_keyboard(),
+    #     )
 
-    @dp.message(CandidateFlow.ask_salary)
+    # @dp.message(CandidateFlow.ask_salary)
+    # async def process_salary(message: Message, state: FSMContext) -> None:
+    #     await state.update_data(salary_expectation=(message.text or "").strip())
+    #     await message.answer(
+    #         "1/4 сохранено.\n\n2/4. Какой формат работы вам подходит? (офис / гибрид / удалённо)",
+    #         reply_markup=cancel_keyboard(),
+    #     )
+    #     await state.set_state(CandidateFlow.ask_work_format)
+
+    # @dp.message(CandidateFlow.ask_work_format)
+    # async def process_work_format(message: Message, state: FSMContext) -> None:
+    #     await state.update_data(work_format=(message.text or "").strip())
+    #     await message.answer(
+    #         "2/4 сохранено.\n\n3/4. Почему вас заинтересовала эта вакансия?",
+    #         reply_markup=cancel_keyboard(),
+    #     )
+    #     await state.set_state(CandidateFlow.ask_reason)
+
+    # @dp.message(CandidateFlow.ask_reason)
+    # async def process_reason(message: Message, state: FSMContext) -> None:
+    #     await state.update_data(reason=(message.text or "").strip())
+    #     await message.answer(
+    #         "3/4 сохранено.\n\n4/4. Какой у вас уровень английского?",
+    #         reply_markup=cancel_keyboard(),
+    #     )
+    #     await state.set_state(CandidateFlow.ask_english)
+            
+    @dp.message(CandidateFlow.ask_salary, F.text) # Добавили F.text
     async def process_salary(message: Message, state: FSMContext) -> None:
-        await state.update_data(salary_expectation=(message.text or "").strip())
+        await state.update_data(salary_expectation=message.text.strip())
+        
+        # Создаем кнопки выбора формата
+        kb = [
+            [KeyboardButton(text="Офис"), KeyboardButton(text="Гибрид")],
+            [KeyboardButton(text="Удалённо")]
+        ]
+        work_format_kb = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True, one_time_keyboard=True)
+
         await message.answer(
-            "1/4 сохранено.\n\n2/4. Какой формат работы вам подходит? (офис / гибрид / удалённо)",
-            reply_markup=cancel_keyboard(),
+            "1/4 сохранено.\n\n2/4. Какой формат работы вам подходит?",
+            reply_markup=work_format_kb,
         )
         await state.set_state(CandidateFlow.ask_work_format)
 
-    @dp.message(CandidateFlow.ask_work_format)
+    @dp.message(CandidateFlow.ask_work_format, F.text) # Добавили F.text
     async def process_work_format(message: Message, state: FSMContext) -> None:
-        await state.update_data(work_format=(message.text or "").strip())
+        await state.update_data(work_format=message.text.strip())
+        
+        # Убираем кнопки для свободного ввода текста
         await message.answer(
             "2/4 сохранено.\n\n3/4. Почему вас заинтересовала эта вакансия?",
-            reply_markup=cancel_keyboard(),
+            reply_markup=ReplyKeyboardRemove(), 
         )
         await state.set_state(CandidateFlow.ask_reason)
 
-    @dp.message(CandidateFlow.ask_reason)
+    @dp.message(CandidateFlow.ask_reason, F.text)
     async def process_reason(message: Message, state: FSMContext) -> None:
-        await state.update_data(reason=(message.text or "").strip())
+        await state.update_data(reason=message.text.strip())
+
+        # Кнопки для английского
+        kb_eng = [
+            [KeyboardButton(text="A1"), KeyboardButton(text="A2")],
+            [KeyboardButton(text="B1"), KeyboardButton(text="B2")],
+            [KeyboardButton(text="C1/C2"), KeyboardButton(text="Native")]
+        ]
+        english_kb = ReplyKeyboardMarkup(keyboard=kb_eng, resize_keyboard=True, one_time_keyboard=True)
+
         await message.answer(
             "3/4 сохранено.\n\n4/4. Какой у вас уровень английского?",
-            reply_markup=cancel_keyboard(),
+            reply_markup=english_kb,
         )
         await state.set_state(CandidateFlow.ask_english)
-
-    @dp.message(CandidateFlow.ask_english)
+        
+    @dp.message(CandidateFlow.ask_english, F.text)
     async def process_english(message: Message, state: FSMContext) -> None:
+        await state.update_data(english_level=message.text.strip())
+        # После этого шага вызывай свою функцию отправки данных на сервер
+        # await message.answer("Спасибо! Данные приняты, анализирую...", reply_markup=ReplyKeyboardRemove())
+
+    # @dp.message(CandidateFlow.ask_english)
+    # async def process_english(message: Message, state: FSMContext) -> None:
         english_level = (message.text or "").strip()
-        await state.update_data(english_level=english_level)
+    #     await state.update_data(english_level=english_level)
         data = await state.get_data()
         application_id = data["application_id"]
 
@@ -673,6 +726,13 @@ async def run_bot() -> None:
         raw_summary = decision_res.get("screening_summary") or ""
         job_title = data.get("job_title", "выбранная вакансия")
         summary = make_candidate_summary(job_title, score, threshold, raw_summary)
+        feedback = make_candidate_feedback(
+            job_title=job_title,
+            score=score,
+            threshold=threshold,
+            raw_feedback=decision_res.get("feedback") or "",
+        )
+
 
         if decision == "INTERVIEW":
             slots = decision_res.get("slots") or []
@@ -682,7 +742,7 @@ async def run_bot() -> None:
                     message,
                     f"✅ По вакансии «{job_title}» вы прошли первичный отбор.\n\n"
                     f"Score: {score} из {threshold}.\n\n"
-                    f"{summary}\n\n"
+                    f"{feedback}\n\n"
                     "Сейчас свободных слотов нет. Попробуйте позже."
                 )
                 await state.clear()
@@ -694,7 +754,7 @@ async def run_bot() -> None:
                 message,
                 f"✅ По вакансии «{job_title}» вы прошли первичный отбор.\n\n"
                 f"Score: {score} из {threshold}.\n\n"
-                f"{summary}\n\n"
+                f"{feedback}\n\n"
                 "Выберите день для собеседования:"
             )
             await message.answer(
@@ -787,8 +847,8 @@ async def run_bot() -> None:
             "✅ Собеседование подтверждено!\n\n"
             f"Вакансия: {data.get('job_title', 'выбранная вакансия')}\n"
             f"Слот: {label}\n"
-            f"Статус: {booking.get('status')}\n\n"
-            "Событие уже передано в календарь рекрутера."
+            # f"Статус: {booking.get('status')}\n\n"
+            "Событие уже передано в календарь рекрутера. Удачи!"
         )
         await state.clear()
         await callback.answer()

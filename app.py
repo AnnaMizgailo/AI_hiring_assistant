@@ -41,6 +41,7 @@ config_data = {
     "GOOGLE_CLIENT_ID": GOOGLE_CLIENT_ID,
     "GOOGLE_CLIENT_SECRET": GOOGLE_CLIENT_SECRET
 }
+
 starlette_config = Config(environ=config_data)
 oauth = OAuth(starlette_config)
 oauth.register(
@@ -48,8 +49,6 @@ oauth.register(
     server_metadata_url='https://accounts.google.com/.well-known/openid-configuration',
     client_kwargs={'scope': 'openid email profile'},
 )
-
-
 
 from database import (
     init_db, get_db, Job, Candidate, Application, Document,
@@ -76,6 +75,12 @@ class JobCreate(BaseModel):
     threshold_score: int = Field(ge=0, le=100)
     requirements_json: Optional[Dict[str, Any]] = None
 
+class JobDetailOut(BaseModel):
+    id: str
+    title: str
+    description: str
+    threshold_score: int
+    created_at: str
 
 class JobUpdate(BaseModel):
     title: Optional[str] = None
@@ -1096,3 +1101,21 @@ async def auth_google_callback(request: Request, db: AsyncSession = Depends(get_
         </body>
         </html>
         """)
+    
+@app.get("/api/jobs/{job_id}", response_model=JobDetailOut)
+async def get_job_detail(
+    job_id: str,
+    db: AsyncSession = Depends(get_db)
+):
+    result = await db.execute(select(Job).where(Job.id == job_id))
+    job = result.scalar_one_or_none()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    return JobDetailOut(
+        id=job.id,
+        title=job.title,
+        description=job.description,
+        threshold_score=job.threshold_score,
+        created_at=job.created_at.isoformat()
+    )
